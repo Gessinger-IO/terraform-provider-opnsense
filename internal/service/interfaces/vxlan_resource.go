@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
@@ -59,6 +60,13 @@ func (r *vxlanResource) Configure(ctx context.Context, req resource.ConfigureReq
 // a deviceId by an existing VXLAN entry. deviceId is nominally an
 // "AutoNumberField" in the OPNsense model, but the API rejects addItem calls
 // that omit it - the caller (normally the UI) is expected to supply it.
+//
+// GetVxlanAll only sees entries managed through the vxlan_settings model. A
+// vxlanN device can also exist because it was created some other way (e.g.
+// a legacy/manual config predating that model), in which case it's invisible
+// there but still occupies the device name - OPNsense will then refuse to
+// bring up a second interface with the same name. So the real interface list
+// from OverviewGet is checked too, and its vxlanN device names are unioned in.
 func nextVxlanDeviceId(ctx context.Context, client opnsense.Client) (string, error) {
 	existing, err := client.Interfaces().GetVxlanAll(ctx)
 	if err != nil {
@@ -69,6 +77,18 @@ func nextVxlanDeviceId(ctx context.Context, client opnsense.Client) (string, err
 	for _, v := range existing {
 		if n, err := strconv.Atoi(v.DeviceId); err == nil {
 			used[n] = true
+		}
+	}
+
+	overview, err := client.Interfaces().OverviewGet(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range overview.Rows {
+		if n, ok := strings.CutPrefix(row.Device, "vxlan"); ok {
+			if id, err := strconv.Atoi(n); err == nil {
+				used[id] = true
+			}
 		}
 	}
 

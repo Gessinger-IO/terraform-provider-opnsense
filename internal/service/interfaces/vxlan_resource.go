@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
@@ -54,6 +55,31 @@ func (r *vxlanResource) Configure(ctx context.Context, req resource.ConfigureReq
 	r.client = opnsense.NewClient(apiClient)
 }
 
+// nextVxlanDeviceId returns the smallest positive integer not already used as
+// a deviceId by an existing VXLAN entry. deviceId is nominally an
+// "AutoNumberField" in the OPNsense model, but the API rejects addItem calls
+// that omit it - the caller (normally the UI) is expected to supply it.
+func nextVxlanDeviceId(ctx context.Context, client opnsense.Client) (string, error) {
+	existing, err := client.Interfaces().GetVxlanAll(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	used := make(map[int]bool, len(existing))
+	for _, v := range existing {
+		if n, err := strconv.Atoi(v.DeviceId); err == nil {
+			used[n] = true
+		}
+	}
+
+	// Observed existing deviceIds start at 1, not 0.
+	for n := 1; ; n++ {
+		if !used[n] {
+			return strconv.Itoa(n), nil
+		}
+	}
+}
+
 func (r *vxlanResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data *vxlanResourceModel
 
@@ -63,6 +89,16 @@ func (r *vxlanResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	// deviceId is required by the API but not user-configurable in this
+	// resource - compute the next free one, mirroring what the OPNsense UI does.
+	deviceId, err := nextVxlanDeviceId(ctx, r.client)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error",
+			fmt.Sprintf("Unable to determine next free VXLAN device ID, got error: %s", err))
+		return
+	}
+	data.DeviceId = types.StringValue(deviceId)
 
 	// Convert TF schema OPNsense struct
 	vxlan, err := convertVxlanSchemaToStruct(data)

@@ -142,6 +142,11 @@ func vxlanDataSourceSchema() dschema.Schema {
 
 func convertVxlanSchemaToStruct(d *vxlanResourceModel) (*interfaces.Vxlan, error) {
 	return &interfaces.Vxlan{
+		// deviceId is required by the API on both add and update. d.DeviceId
+		// must already be populated by the caller (Create computes the next
+		// free one; Update/Read carry it over from state via the schema's
+		// UseStateForUnknown plan modifier).
+		DeviceId:   d.DeviceId.ValueString(),
 		VxlanId:    tools.Int64ToString(d.VxlanId.ValueInt64()),
 		Local:      d.Local.ValueString(),
 		LocalPort:  tools.Int64ToStringNegative(d.LocalPort.ValueInt64()),
